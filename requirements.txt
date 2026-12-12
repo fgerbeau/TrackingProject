@@ -1,0 +1,4 @@
+opencv-python
+numpy
+# optionnel, seulement pour les courbes du banc d'essai (python benchmark/benchmark.py --plots ...) :
+# matplotlib
