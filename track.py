@@ -66,8 +66,7 @@ def main():
         for direction, label in ((+1, "avant"), (-1, "arrière")):
             for i, ok, tr in track.track(clip.frames, direction):
                 if i % 10 == 0:
-                    print(f"\rSuivi {label} : frame {i}  ({tr.n_inliers} points, {'ok' if ok else 'PERDU'})   ",
-                          end="", flush=True)
+                    print(f"\rSuivi {label} : frame {i}  ({tr.n_inliers} points, {'ok' if ok else 'PERDU'})   ", end="", flush=True)
     except ValueError as e:
         raise SystemExit(f"\n{e}")
     lost = int(np.sum(~track.ok))
