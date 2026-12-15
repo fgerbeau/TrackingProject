@@ -1,36 +1,17 @@
 """
-Cœur du projet : suivi planaire d'une zone dans une vidéo (« planar tracker »).
+Core of the project: planar tracking of an area in a video (“planar tracker”).
 
-L'utilisateur définit une zone (quadrilatère) sur une frame de référence. Pour
-chaque nouvelle frame, on estime l'homographie H (3x3) qui envoie les
-coordonnées de la frame de référence vers la frame courante. C'est le modèle
-exact du mouvement d'une surface plane vue par une caméra (affiche, écran,
-mur, couverture de livre...), et une bonne approximation pour un objet peu
-épais. Les 4 coins suivis sont H appliqué aux coins de la zone.
+The user defines an area (quadrilateral) on a reference frame. For
+each new frame, the homography H (3x3) is estimated, which maps the
+coordinates from the reference frame to the current frame.
 
-Pipeline (méthodes classiques, toutes disponibles dans OpenCV) :
+Pipeline (standard methods, all available in OpenCV):
 
-  0. Initialisation : points d'intérêt de Shi-Tomasi répartis sur toute la zone
-     (grille), + descripteurs SIFT de la zone pour la ré-détection.
-  1. Prédiction : flot optique de Lucas-Kanade pyramidal (KLT) entre la frame
-     précédente et la frame courante, initialisé par un modèle à vitesse
-     constante et filtré par vérification aller-retour (forward-backward).
-     Le mouvement entre les deux frames est estimé par RANSAC.
-  2. Correction sur la référence (anti-dérive) : l'image de référence est
-     déformée avec la prédiction puis réalignée sur la frame courante (KLT),
-     après normalisation locale de l'éclairage des deux images. H est
-     ré-estimée par RANSAC (seuil strict : 1.5 px) directement depuis les
-     positions de référence : l'erreur ne s'accumule pas, et les points cachés
-     puis réapparus sont automatiquement retrouvés.
-  3. Contrôles : assez de points cohérents (au moins 20 % de ceux qui devraient
-     être visibles, sinon l'objet est sans doute caché), forme plausible, et
-     modèle plus simple (affine, similitude, translation) quand les points
-     retrouvés ne couvrent qu'un petit morceau de la zone.
-  4. Objet perdu : ré-détection dans toute l'image par appariement de
-     descripteurs SIFT + RANSAC, puis validation et affinage par l'étape 2.
-
-Le type de mouvement appliqué à l'incrustation (position seule ; position +
-rotation + échelle ; perspective) est déduit de H par `constrain_motion`.
+0. Initialization 
+1. Prediction 
+2. Correction based on the reference (anti-drift) 
+3. Checks: sufficient consistent points, plausible shape, and a simpler model (affine, similarity, translation) 
+4. Lost object: re-detection throughout the entire image 
 """
 import cv2
 import numpy as np
@@ -40,7 +21,7 @@ LK_PARAMS = dict(
     criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01),
 )
 
-# types de mouvement appliqués à l'incrustation (comme dans les logiciels de compositing)
+# types of motion applied to the overlay (as in compositing software)
 MOTION_TYPES = {
     "position": "Position",
     "similarity": "Position + rotation + échelle",
@@ -49,17 +30,17 @@ MOTION_TYPES = {
 
 
 # ----------------------------------------------------------------------------
-# Outils géométriques
+# Geometric tools
 # ----------------------------------------------------------------------------
 def project(H, pts):
-    """Applique la transformation 3x3 H à des points (N, 2)."""
+    """Apply the 3x3 H transformation to the points (N, 2)."""
     pts = np.asarray(pts, np.float64).reshape(-1, 2)
     p = np.hstack([pts, np.ones((len(pts), 1))]) @ H.T
     return p[:, :2] / p[:, 2:3]
 
 
 def signed_area(poly):
-    """Aire signée d'un polygone (formule du lacet) ; le signe donne l'orientation."""
+    """Signed area of a polygon; the sign indicates the orientation."""
     x, y = poly[:, 0], poly[:, 1]
     return 0.5 * (np.dot(x, np.roll(y, -1)) - np.dot(y, np.roll(x, -1)))
 
@@ -76,10 +57,10 @@ def translation(tx, ty):
 
 
 def fit_model(model, src, dst, thresh):
-    """Estimation robuste par RANSAC de la transformation src -> dst.
-    model : "perspective" (homographie, 8 paramètres), "affine" (6), "similarity" (4)
-            ou "translation" (2).
-    Renvoie (H 3x3, masque booléen des inliers) ou (None, None)."""
+    """RANSAC estimation of the src -> dst transformation.
+    model: “perspective” (homography, 8 parameters), ‘affine’ (6), “similarity” (4)
+            or “translation” (2).
+    Returns (H 3x3, Boolean mask of inliers) or (None, None)."""
     src = np.asarray(src, np.float32).reshape(-1, 2)
     dst = np.asarray(dst, np.float32).reshape(-1, 2)
     if len(src) < {"perspective": 5, "affine": 4, "similarity": 3, "translation": 2}[model]:
@@ -87,8 +68,6 @@ def fit_model(model, src, dst, thresh):
     if model == "perspective":
         H, mask = cv2.findHomography(src, dst, cv2.RANSAC, thresh, maxIters=2000, confidence=0.995)
     elif model == "translation":
-        # RANSAC à 1 point : chaque déplacement observé est une hypothèse ; on
-        # garde celle qui explique le plus de points, puis on moyenne ses inliers
         d = dst.astype(np.float64) - src
         votes = (np.linalg.norm(d[None, :, :] - d[:, None, :], axis=2) < thresh).sum(1)
         mask = np.linalg.norm(d - d[np.argmax(votes)], axis=1) < thresh
@@ -103,9 +82,9 @@ def fit_model(model, src, dst, thresh):
 
 
 def detect_features(gray, mask, max_points=300, grid=8):
-    """Points de Shi-Tomasi dans `mask`, répartis sur une grille pour couvrir
-    toute la zone (une homographie estimée avec des points tous regroupés dans
-    un coin est très imprécise sur les coins opposés)."""
+    """Shi-Tomasi points in `mask`, distributed on a grid to cover
+    the entire area (a homography estimated using points all clustered in
+    one corner is very imprecise at the opposite corners)."""
     ys, xs = np.nonzero(mask)
     if len(xs) == 0:
         return np.empty((0, 2), np.float32)
@@ -114,7 +93,7 @@ def detect_features(gray, mask, max_points=300, grid=8):
                                    minDistance=min_dist, blockSize=7, mask=mask)
     if cand is None:
         return np.empty((0, 2), np.float32)
-    cand = cand.reshape(-1, 2)                       # triés du meilleur au moins bon
+    cand = cand.reshape(-1, 2)     # sorted from best to worst
     x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
     cx = np.minimum(((cand[:, 0] - x0) / (x1 - x0) * grid).astype(int), grid - 1)
     cy = np.minimum(((cand[:, 1] - y0) / (y1 - y0) * grid).astype(int), grid - 1)
@@ -127,7 +106,7 @@ def detect_features(gray, mask, max_points=300, grid=8):
             keep.append(i)
     pts = cand[keep][:max_points].reshape(-1, 1, 2).astype(np.float32)
     crit = (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 20, 0.01)
-    return cv2.cornerSubPix(gray, pts, (3, 3), (-1, -1), crit).reshape(-1, 2)   # sous-pixel
+    return cv2.cornerSubPix(gray, pts, (3, 3), (-1, -1), crit).reshape(-1, 2)
 
 
 def to_gray(frame):
@@ -135,26 +114,21 @@ def to_gray(frame):
 
 
 def normalize_lighting(gray, size=31):
-    """Normalisation locale de l'éclairage : on retire la moyenne locale et on
-    divise par l'écart-type local (sur une fenêtre de `size` pixels). Le
-    résultat ne dépend presque plus de la luminosité, du contraste ni des
-    ombres douces (même idée que la corrélation croisée normalisée).
-    Filtre moyenneur (boxFilter) : coût constant quelle que soit la fenêtre.
-    Ramené en 8 bits car le KLT d'OpenCV travaille en 8 bits."""
+    """Local normalization of the lighting."""
     f = gray.astype(np.float32)
     d = f - cv2.blur(f, (size, size))
     var = cv2.blur(d * d, (size, size))
-    sd = np.sqrt(np.maximum(var, 0))      # les sommes en flottant peuvent donner -1e-7 au lieu de 0
+    sd = np.sqrt(np.maximum(var, 0))
     return np.clip(128 + 40 * d / (sd + 2.0), 0, 255).astype(np.uint8)
 
 
 def constrain_motion(H, ref_quad, motion="perspective"):
-    """Transformation à appliquer à l'incrustation selon le type de mouvement choisi.
+    """Transformation to apply to the inlay based on the selected type of motion.
 
-    position    : translation du centre de la zone
-    similarity  : position du centre + rotation de l'axe horizontal de la zone
-                  + échelle (racine du rapport des aires)
-    perspective : l'homographie complète (corner pin)"""
+    position    : translation of the area's center
+    similarity  : position of the center + rotation around the area's horizontal axis
+                  + scale (square root of the area ratio)
+    perspective : the complete homography (corner pin)"""
     if motion == "perspective":
         return H
     q = np.asarray(ref_quad, np.float64)
@@ -162,7 +136,7 @@ def constrain_motion(H, ref_quad, motion="perspective"):
     c2 = project(H, [c])[0]
     if motion == "position":
         return translation(*(c2 - c))
-    left, right = (q[0] + q[3]) / 2, (q[1] + q[2]) / 2       # milieux des côtés gauche et droit
+    left, right = (q[0] + q[3]) / 2, (q[1] + q[2]) / 2
     l2, r2 = project(H, [left, right])
     ang = np.arctan2(*(r2 - l2)[::-1]) - np.arctan2(*(right - left)[::-1])
     s = np.sqrt(abs(signed_area(project(H, q))) / abs(signed_area(q)))
@@ -174,19 +148,13 @@ def constrain_motion(H, ref_quad, motion="perspective"):
 # Tracker
 # ----------------------------------------------------------------------------
 class PlanarTracker:
-    """Suit une zone (4 coins) d'une frame de référence au fil des frames.
-
-        tracker = PlanarTracker()
-        tracker.start(frame_ref, quad)      # quad : 4 coins (x, y) formant un quadrilatère convexe
-        for frame in frames:
-            H, ok = tracker.update(frame)   # H : référence -> frame courante ; ok = False si perdu
-    """
+    """Tracks an area (4 corners) of a reference frame as the frames progress."""
 
     def __init__(self, max_points=300, ransac_thresh=3.0, ref_thresh=1.5, fb_thresh=1.0):
         self.max_points = max_points
-        self.ransac_thresh = ransac_thresh   # pixels, étape 1 (frame à frame)
-        self.ref_thresh = ref_thresh         # pixels, étape 2 (référence : appariements très précis)
-        self.fb_thresh = fb_thresh           # erreur aller-retour maximale (pixels)
+        self.ransac_thresh = ransac_thresh
+        self.ref_thresh = ref_thresh 
+        self.fb_thresh = fb_thresh   
 
     # ---------- initialisation ----------
     def start(self, frame, quad):
@@ -200,30 +168,30 @@ class PlanarTracker:
 
         mask = np.zeros(gray.shape, np.uint8)
         cv2.fillConvexPoly(mask, np.round(quad).astype(np.int32), 255)
-        inner = cv2.erode(mask, np.ones((5, 5), np.uint8))   # pas de points sur le bord même de la zone
+        inner = cv2.erode(mask, np.ones((5, 5), np.uint8))   
         self.ref_pts = detect_features(gray, inner, self.max_points)
         n = len(self.ref_pts)
         self.min_inliers = max(8, min(12, n // 4))
         if n < self.min_inliers:
             raise ValueError(f"Seulement {n} points d'intérêt dans la zone : choisis une zone plus texturée.")
 
-        # pyramide de l'image de référence : pour déformer la référence vers une
-        # version beaucoup plus petite, on part d'un niveau réduit (anti-aliasing)
+        # Reference image pyramid: To scale down the reference to a
+        # much smaller version, we start with a reduced level (anti-aliasing)
         self.ref_pyr = [gray]
         for _ in range(3):
             self.ref_pyr.append(cv2.pyrDown(self.ref_pyr[-1]))
 
         self._init_redetection(gray, mask)
 
-        # état courant
+        # current state
         self.H = np.eye(3)
-        self.D = np.eye(3)                  # mouvement de la dernière frame (vitesse constante)
+        self.D = np.eye(3)     # motion in the last frame (constant speed)
         self.prev_gray = gray
-        self.track_idx = np.arange(n)       # indices des points de référence suivis
-        self.track_pos = self.ref_pts.astype(np.float32).copy()   # leurs positions courantes
+        self.track_idx = np.arange(n)       # index of tracked reference points
+        self.track_pos = self.ref_pts.astype(np.float32).copy()   # current positions
         self.ok = True
         self.n_inliers = n
-        self.source = "reference"           # étape qui a fourni l'estimation (affichage / analyse)
+        self.source = "reference" # step that provided the estimate (display/analysis)
         return n
 
     def _init_redetection(self, gray, mask):
@@ -231,12 +199,11 @@ class PlanarTracker:
         try:
             self.det = cv2.SIFT_create()
             norm = cv2.NORM_L2
-        except AttributeError:                  # anciennes versions d'OpenCV sans SIFT
+        except AttributeError:   # anciennes versions d'OpenCV sans SIFT
             self.det = cv2.ORB_create(5000)
             norm = cv2.NORM_HAMMING
         self.matcher = cv2.BFMatcher(norm)
-        # calcul sur un recadrage de la zone : sinon les points du décor, plus
-        # contrastés, prennent toute la place avant que le masque soit appliqué
+        
         ys, xs = np.nonzero(mask)
         x0, y0, x1, y1 = xs.min(), ys.min(), xs.max() + 1, ys.max() + 1
         kp, des = self.det.detectAndCompute(gray[y0:y1, x0:x1], mask[y0:y1, x0:x1])
@@ -246,14 +213,14 @@ class PlanarTracker:
     def corners(self, H=None):
         return project(self.H if H is None else H, self.ref_quad)
 
-    # ---------- mise à jour ----------
+    # ---------- update ----------
     def update(self, frame):
         gray = to_gray(frame)
         H_prev = self.H
 
         if self.ok:
             H_pred = self.D @ H_prev
-            s1 = self._track_frame_to_frame(gray)                    # 1) prédiction
+            s1 = self._track_frame_to_frame(gray)    # 1) prediction
             s2 = self._align_to_reference(gray, s1[0] if s1 else H_pred)   # 2) correction
             if self._valid(s2, H_prev, self.MIN_RATIO_REF):
                 self._accept(s2, "reference")
@@ -262,20 +229,20 @@ class PlanarTracker:
             else:
                 self._lose()
         else:
-            # perdu : d'abord là où on l'a vu en dernier, sinon dans toute l'image
+            # lost: first where it was last seen, otherwise throughout the entire image
             s2 = self._align_to_reference(gray, H_prev)
             if not self._valid(s2, None, self.MIN_RATIO_REF):
                 H_found = self._redetect(gray)
                 s2 = None if H_found is None else self._align_to_reference(gray, H_found)
-                for _ in range(2):          # l'estimation SIFT est approximative : on affine
+                for _ in range(2):      # The SIFT estimate is approximate: we refine it
                     if s2 is not None:
                         s2 = self._align_to_reference(gray, s2[0]) or s2
             if self._valid(s2, None, self.MIN_RATIO_REF):
                 self._accept(s2, "re-detection")
 
         if self.ok:
-            # modèle à vitesse constante : on suppose que le mouvement de cette
-            # frame se répète à la suivante (sert à initialiser le KLT)
+            # constant-speed model: we assume that the motion of this
+            # frame repeats in the next one (used to initialize the KLT)
             D = np.eye(3)
             if self.source != "re-detection":
                 D = self.H @ np.linalg.inv(H_prev)
@@ -284,11 +251,11 @@ class PlanarTracker:
         self.prev_gray = gray
         return self.H.copy(), self.ok
 
-    # Part minimale des points attendus qui doivent être retrouvés et cohérents.
-    # En dessous, l'objet est sans doute caché : mieux vaut se déclarer perdu
-    # que donner une position fausse.
-    MIN_RATIO_REF = 0.2      # étape 2 : points de référence attendus dans l'image
-    MIN_RATIO_KLT = 0.3      # étape 1 : points suivis à la frame précédente
+    # Minimum percentage of expected points that must be found and consistent.
+    # If the percentage is lower, the object is likely hidden: it's better to report it as lost
+    # than to provide an incorrect location.
+    MIN_RATIO_REF = 0.2 
+    MIN_RATIO_KLT = 0.3     
 
     def _valid(self, state, H_prev, min_ratio):
         return state is not None and state[3] >= min_ratio and self._plausible(state[0], H_prev)
@@ -308,7 +275,7 @@ class PlanarTracker:
         self.track_idx = np.empty(0, int)
         self.track_pos = np.empty((0, 2), np.float32)
 
-    # ---------- étape 1 : KLT frame à frame ----------
+    # ---------- step 1 : KLT frame à frame ----------
     def _track_frame_to_frame(self, gray):
         if len(self.track_idx) < self.min_inliers:
             return None
@@ -321,11 +288,11 @@ class PlanarTracker:
                                                 flags=cv2.OPTFLOW_USE_INITIAL_FLOW, **LK_PARAMS)
         fb = np.linalg.norm((p0 - p0b).reshape(-1, 2), axis=1)
         good = (st.ravel() == 1) & (st_b.ravel() == 1) & (fb < self.fb_thresh)
-        # mouvement entre les deux frames, composé avec la transformation précédente
+        # motion between the two frames, composed with the previous transformation
         return self._estimate(self.track_idx[good], self.track_pos[good], p1.reshape(-1, 2)[good],
                               H_base=self.H, n_tested=len(self.track_idx))
 
-    # ---------- étape 2 : alignement sur l'image de référence ----------
+    # ---------- Step 2: Alignment with the reference image ----------
     def _align_to_reference(self, gray, H0):
         h, w = gray.shape
         quad = project(H0, self.ref_quad)
@@ -337,18 +304,18 @@ class PlanarTracker:
         if x1 - x0 < 16 or y1 - y0 < 16:
             return None
 
-        # niveau de la pyramide de référence adapté à l'échelle courante
+        # reference pyramid level adapted to the current scale
         c = self.ref_quad.mean(0)
         J = project(H0, [c, c + [1, 0], c + [0, 1]])
         (ax, ay), (bx, by) = J[1] - J[0], J[2] - J[0]
-        scale = np.sqrt(abs(ax * by - ay * bx))           # agrandissement local
+        scale = np.sqrt(abs(ax * by - ay * bx))           # local expansion
         level = int(np.clip(np.floor(np.log2(1.0 / max(scale, 1e-6)) + 0.2), 0, 3))
-        A = np.diag([2.0 ** level, 2.0 ** level, 1.0])    # coordonnées du niveau -> référence
+        A = np.diag([2.0 ** level, 2.0 ** level, 1.0]) 
         T = translation(-x0, -y0)
         warped = cv2.warpPerspective(self.ref_pyr[level], T @ H0 @ A, (x1 - x0, y1 - y0),
                                      flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-        # la référence et la frame courante peuvent avoir un éclairage très
-        # différent : on compare des images normalisées
+        # The reference image and the current frame may have very
+        # different lighting conditions: we compare normalized images
         warped = normalize_lighting(warped)
         crop = normalize_lighting(gray[y0:y1, x0:x1])
 
@@ -368,23 +335,16 @@ class PlanarTracker:
         n_tested = len(idx)
         idx = idx[good]
         pos = p1.reshape(-1, 2)[good] + [x0, y0]
-        # correspondances directes référence -> frame courante
         return self._estimate(idx, self.ref_pts[idx], pos, H_base=np.eye(3), prior=H0, n_tested=n_tested,
                               thresh=self.ref_thresh)
 
-    # ---------- estimation robuste ----------
-    # modèle utilisé selon la part de la zone couverte par les points retrouvés
+    # ---------- robust estimation ----------
+    # model used based on the proportion of the area covered by the detected points
     COVERAGE_MODELS = ((0.15, "perspective"), (0.05, "affine"), (0.01, "similarity"), (0.0, "translation"))
 
     def _estimate(self, idx, src, dst, H_base, prior=None, n_tested=None, thresh=None):
-        """RANSAC sur les correspondances src -> dst ; renvoie (M @ H_base, indices,
-        positions, part des points testés qui sont cohérents).
-
-        Plus les points cohérents couvrent une petite partie de la zone (forte
-        occultation, sortie du cadre), moins on peut estimer de paramètres de
-        façon fiable. On estime alors un modèle plus simple (affine, similitude,
-        translation), appliqué par-dessus `prior` (meilleure transformation connue
-        de src vers la frame courante) : la perspective déjà connue est conservée."""
+        """RANSAC on src -> dst correspondences; returns (M @ H_base, indices,
+        positions, proportion of tested points that are consistent)."""
         n_tested = len(idx) if n_tested is None else n_tested
         thresh = self.ransac_thresh if thresh is None else thresh
         if len(idx) < self.min_inliers:
@@ -408,13 +368,13 @@ class PlanarTracker:
         return H / H[2, 2], idx, dst, len(idx) / max(n_tested, 1)
 
     def _plausible(self, H, H_prev):
-        """Garde-fou géométrique : coins devant la caméra, forme convexe de même
-        orientation, taille raisonnable et pas de changement de taille brutal."""
+        """Geometric guardrail: corners in front of the camera, convex shape with the same
+        orientation, reasonable size, and no abrupt changes in size."""
         if not np.all(np.isfinite(H)):
             return False
-        # 3e coordonnée homogène des coins : elle doit avoir le même signe pour les
-        # 4 coins (sinon la ligne d'horizon du plan traverse la zone). Le signe
-        # lui-même ne compte pas : une homographie est définie à un facteur près.
+        # 3rd homogeneous coordinate of the corners: it must have the same sign for all
+        # 4 corners (otherwise the horizon line of the plane crosses the region). The sign
+        # itself does not matter: a homography is up to a factor.
         w = np.hstack([self.ref_quad, np.ones((4, 1))]) @ H[2]
         if not (np.all(w > 1e-9) or np.all(w < -1e-9)):
             return False
@@ -428,7 +388,7 @@ class PlanarTracker:
                 return False
         return True
 
-    # ---------- étape 4 : ré-détection après une perte ----------
+    # ---------- Step 4: Redetection after a loss ----------
     def _redetect(self, gray):
         """Cherche la zone dans toute l'image : appariement de descripteurs SIFT
         (test du rapport de Lowe) puis homographie par RANSAC. L'image est
@@ -444,7 +404,7 @@ class PlanarTracker:
         if len(good) < 10:
             return None
         src = self.ref_kp[[m.queryIdx for m in good]]
-        dst = np.float32([kp[m.trainIdx].pt for m in good]) * 2.0 + 0.5      # retour en pleine résolution
+        dst = np.float32([kp[m.trainIdx].pt for m in good]) * 2.0 + 0.5 
         H, inl = fit_model("perspective", src, dst, 6.0)
         if H is None or inl.sum() < 10:
             return None
