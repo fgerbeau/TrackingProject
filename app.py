@@ -1,17 +1,18 @@
 """
-Interface minimale du tracker (Tkinter).
+Basic tracker interface (Tkinter).
 
     python app.py [video.mp4]
 
-1. Ouvrir une vidéo, se placer sur une frame où la surface est bien visible.
-2. Tracer la zone à la souris (glisser = rectangle ; glisser un coin = l'ajuster).
-   Cette frame devient la frame de référence.
-3. Suivre en avant et/ou en arrière.
-4. (Optionnel) Ouvrir une image à incruster : corner pin ou taille fixe.
-5. Exporter la vidéo (sans image : le cadre de suivi est dessiné).
+1. Open a video and navigate to a frame where the surface is clearly visible.
+2. Draw the area with the mouse (drag to create a rectangle, drag a corner to adjust it).
+   This frame becomes the reference frame.
+3. Track forward and/or backward.
+4. (Optional) Open an image to overlay: corner pin or fixed size.
+5. Export the video (without the image: the tracking frame is drawn).
 
-Raccourcis : espace = lecture/pause, flèches gauche/droite = frame précédente/suivante.
+Shortcuts: Spacebar = Play/Pause, Left/Right arrows = Previous/Next frame.
 """
+
 import os
 import sys
 import time
@@ -25,11 +26,11 @@ from compositing import Overlay, draw_quad, load_image
 from tracker import is_convex, project
 from video import Clip, Track, export_video, render
 
-HANDLE_PX = 10          # distance (pixels écran) pour attraper un coin
+HANDLE_PX = 10          # distance (screen pixels) to capture a corner
 
 
 def to_photo(bgr):
-    """Image OpenCV -> image Tkinter (PPM brut : rapide, sans dépendance)."""
+    """OpenCV image → Tkinter image (raw PPM: fast, no dependencies)."""
     h, w = bgr.shape[:2]
     data = b"P6 %d %d 255 " % (w, h) + cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).tobytes()
     return tk.PhotoImage(data=data, format="PPM")
@@ -41,13 +42,13 @@ class App:
         root.title("Tracker")
         root.geometry("1100x720")
         self.clip = self.track = self.overlay = None
-        self.i = 0                      # frame affichée
-        self.busy = False               # suivi ou export en cours
+        self.i = 0                      # displayed frame
+        self.busy = False               # tracking or export in progress
         self.stop = False
-        self.playing = False            # lecture en cours
+        self.playing = False            
         self.drag = None
         self.photo = None
-        self.view = (1.0, 0, 0)         # (échelle, décalage x, décalage y) de l'affichage
+        self.view = (1.0, 0, 0)         # (scale, x-offset, y-offset) of the display
         self._build()
         root.bind("<space>", lambda e: self.toggle_play())
         root.bind("<Left>", lambda e: self.goto(self.i - 1))
@@ -94,7 +95,7 @@ class App:
     def say(self, text):
         self.status.configure(text=text)
 
-    # ------------------------------------------------------------ fichiers
+    # ------------------------------------------------------------ files
     def open_video(self, path=None):
         if self.busy:
             return
@@ -162,7 +163,7 @@ class App:
         finally:
             self.busy = False
 
-    # ------------------------------------------------------------ affichage
+    # ------------------------------------------------------------ display
     def goto(self, i):
         if self.clip is None or self.busy:
             return
@@ -194,7 +195,7 @@ class App:
         t0 = time.perf_counter()
         self.i += 1
         self.redraw()
-        delay = 1000.0 / self.clip.fps - (time.perf_counter() - t0) * 1000   # cadence = fps de la vidéo
+        delay = 1000.0 / self.clip.fps - (time.perf_counter() - t0) * 1000
         self.root.after(max(1, int(delay)), self._play_step)
 
     def has_tracking(self):
@@ -239,7 +240,7 @@ class App:
         if int(float(self.slider.get())) != self.i:
             self.slider.set(self.i)
 
-    # ------------------------------------------------------------ souris (zone)
+    # ------------------------------------------------------------ mouse (zone)
     def to_frame(self, e):
         s, ox, oy = self.view
         return np.array([(e.x - ox) / s, (e.y - oy) / s])
@@ -267,7 +268,7 @@ class App:
             return
         p = self.to_frame(e)
         if not d["moved"] and np.linalg.norm(p - d["start"]) * self.view[0] < 3:
-            return                                          # simple clic : rien ne change
+            return                                          # simple clic : nothing changes
         d["moved"] = True
         if d["corner"] is not None:
             q = d["quad0"].copy()
@@ -275,7 +276,7 @@ class App:
         else:
             (x0, y0), (x1, y1) = np.minimum(d["start"], p), np.maximum(d["start"], p)
             q = np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])
-        self.track.set_reference(self.i, q)                 # nouvelle zone = nouvelle référence, suivi effacé
+        self.track.set_reference(self.i, q)                 # new zone = new reference, tracking cleared
         self.redraw()
 
     def on_release(self, e):
@@ -284,14 +285,14 @@ class App:
             return
         q = self.track.quad
         if not is_convex(q) or abs(cv2.contourArea(np.float32(q))) < 100:
-            ref, quad = d["backup"]                         # forme invalide : on annule
+            ref, quad = d["backup"]                         #  invalid format: canceled
             self.track.set_reference(ref, quad) if quad is not None else self.track.clear()
             self.say("La zone doit être un quadrilatère convexe d'au moins 10x10 pixels.")
         else:
             self.say(f"Zone définie sur la frame {self.i}. Lance le suivi.")
         self.redraw()
 
-    # ------------------------------------------------------------ suivi
+    # ------------------------------------------------------------ tracking
     def run_tracking(self, direction):
         if self.busy or self.clip is None:
             return
@@ -303,13 +304,13 @@ class App:
         try:
             for n, (i, ok, tr) in enumerate(self.track.track(self.clip.frames, direction)):
                 self.i = i
-                if n % 3 == 0:                              # on laisse respirer l'interface
+                if n % 3 == 0:                              
                     self.redraw()
                     self.say(f"Suivi… frame {i} ({tr.n_inliers} points, {'ok' if ok else 'PERDU'})")
                     self.root.update()
                 if self.stop:
                     break
-        except ValueError as e:                             # zone trop peu texturée, etc.
+        except ValueError as e:                             # area with insufficient texture, etc.
             messagebox.showerror("Suivi", str(e))
         finally:
             self.busy = False
