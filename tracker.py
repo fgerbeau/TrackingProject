@@ -89,8 +89,7 @@ def detect_features(gray, mask, max_points=300, grid=8):
     if len(xs) == 0:
         return np.empty((0, 2), np.float32)
     min_dist = max(4.0, 0.5 * np.sqrt(len(xs) / max_points))
-    cand = cv2.goodFeaturesToTrack(gray, maxCorners=max_points * 4, qualityLevel=0.005,
-                                   minDistance=min_dist, blockSize=7, mask=mask)
+    cand = cv2.goodFeaturesToTrack(gray, maxCorners=max_points * 4, qualityLevel=0.005, minDistance=min_dist, blockSize=7, mask=mask)
     if cand is None:
         return np.empty((0, 2), np.float32)
     cand = cand.reshape(-1, 2)     # sorted from best to worst
