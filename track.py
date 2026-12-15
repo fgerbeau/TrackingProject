@@ -1,13 +1,9 @@
 """
-Suivi en ligne de commande (même moteur que l'interface).
+Command-line tracking (same engine as the interface).
 
-Les coordonnées sont en pixels de la vidéo d'origine. La zone est donnée par
-ses 4 coins (--corners, n'importe quel quadrilatère convexe) ou un rectangle
-(--rect). Sans zone, une fenêtre permet de la tracer à la souris.
-
-Exemples :
-    python track.py samples/sample_video.mp4 --rect 470 260 340 200
-    python track.py samples/sample_video.mp4 --corners 414 173 868 169 837 474 444 475 \\
+Examples :
+    python track.py samples/sample_video.mp4 --rect n1 n2 n3 n4
+    python track.py samples/sample_video.mp4 --corners n1 n2 n3 n4 n5 n6 n7 n8 \\
                     --overlay samples/sample_replacement.png
     python track.py video.mp4 --frame 40 --overlay logo.png --mode follow --scale 50 --motion similarity
 """
