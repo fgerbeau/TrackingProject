@@ -1,24 +1,19 @@
-# Tracker VFX : suivi planaire et incrustation
+# VFX Tracker: planar tracking and image insertion
 
-Projet de Computer Vision (MScT XCin, École polytechnique / ENS Louis-Lumière).
+Computer Vision project (MScT XCin, École polytechnique / ENS Louis-Lumière).
 
-On sélectionne une surface dans une vidéo (affiche, écran, mur, panneau, couverture de livre…),
-le programme la suit image par image, et on peut y incruster une image qui suit son mouvement,
-y compris en perspective (*corner pin*), comme les trackers des logiciels de compositing
-(After Effects, Mocha, Nuke).
+You select a surface in a video (poster, screen, wall, sign, book cover…), the program tracks it frame by
+frame, and you can insert an image that follows its motion, including in perspective (*corner pin*), like
+the trackers of compositing software (After Effects, Mocha, Nuke).
 
-- **Méthodes classiques uniquement** (pas d'apprentissage profond) : points de Shi-Tomasi, flot optique
-  de Lucas-Kanade, RANSAC, homographies, descripteurs SIFT. Tout est dans OpenCV ; l'enchaînement et les
-  contrôles sont écrits dans `tracker.py`.
-- **Évalué sur 14 scènes avec vérité terrain** (voir [Évaluation](#évaluation)) : précision sous-pixel
-  (erreur médiane ≈ 0,1 px en 720p) et 100 % de suivi réussi, y compris avec occultations,
-  sortie du cadre, changements d'éclairage et flou de bougé.
+**Classical methods only** (no deep learning): Shi-Tomasi points, Lucas-Kanade optical flow, RANSAC,
+homographies, SIFT descriptors. Everything is in OpenCV; the pipeline and the checks are written in `tracker.py`.
 
 ---
 
 ## Installation
 
-Python 3.9 ou plus récent. Dans un terminal, dans le dossier du projet :
+Python 3.9 or later. In a terminal, inside the project folder:
 
 **Mac**
 ```bash
@@ -34,190 +29,191 @@ python -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-À chaque nouveau terminal, refaire seulement la ligne `activate`.
-Dans VS Code : `Cmd/Ctrl+Shift+P` → *Python: Select Interpreter* → `.venv`.
+Each time you open a new terminal, only repeat the `activate` line.
+In VS Code: `Cmd/Ctrl+Shift+P` → *Python: Select Interpreter* → `.venv`.
 
-## Utilisation : interface
+## Usage: interface
 
 ```bash
-python app.py                                  # ou : python app.py samples/sample_video.mp4
+python app.py                                  # or: python app.py samples/sample_video.mp4
 ```
 
-1. **Ouvrir une vidéo**, puis se placer (curseur, flèches) sur une frame où la surface est bien visible.
-2. **Définir la zone** directement sur l'image :
-   - glisser pour tracer un rectangle ;
-   - glisser un coin pour l'ajuster (n'importe quel quadrilatère : c'est le *corner pin*) ;
-   - glisser l'intérieur pour la déplacer.
+(The interface labels are in French; the English meaning is given in parentheses.)
 
-   Cette frame devient la **frame de référence**. Choisir une zone **plane** et **texturée**
-   (le suivi s'appuie sur les détails de l'image : une surface unie ne peut pas être suivie).
-3. **Suivi** : `Avant ►►` (jusqu'à la fin) et `◄◄ Arrière` (jusqu'au début), depuis la référence.
-   L'affichage suit en direct ; `Stop` interrompt. Le cadre est vert quand le suivi est sûr, rouge (« Perdu »)
-   quand l'objet n'est plus trouvé (caché, hors du cadre…).
-4. **Incrustation** : ouvrir une image (PNG avec transparence possible), puis choisir :
-   - *Corner pin* : l'image est plaquée sur les 4 coins de la zone ;
-   - *Taille fixe* : l'image garde ses proportions et sa taille (curseur Taille), centrée sur la zone ;
-   - *Mouvement appliqué* : Position / Position + rotation + échelle / Perspective ;
-   - Opacité, et « Masquer l'image si le suivi est perdu ».
-5. **Lecture** pour vérifier, puis **Exporter la vidéo** (pleine résolution ; sans image incrustée, c'est
-   le cadre de suivi qui est dessiné) et/ou **Exporter les données** (CSV + homographies `.npy`).
+1. **Open a video** (`Ouvrir une vidéo`), then move (slider, arrow keys) to a frame where the surface is
+   clearly visible.
+2. **Define the zone** directly on the image:
+   - drag to draw a rectangle;
+   - drag a corner to adjust it (any quadrilateral: this is the *corner pin*);
+   - drag the inside to move it.
 
-Raccourcis : `Espace` lecture/pause, `←` `→` frame précédente/suivante, `Début` `Fin`.
+   This frame becomes the **reference frame**. Choose a **flat**, **textured** zone (the tracking relies on
+   image details: a uniform surface cannot be tracked).
+3. **Tracking**: `Avant ►►` (forward, to the end) and `◄◄ Arrière` (backward, to the start), from the
+   reference frame. The display follows the progress live; `Stop` interrupts. The outline is green when the
+   tracking is reliable and red ("Perdu", lost) when the object can no longer be found (hidden, out of the
+   frame…).
+4. **Insertion**: open an image (PNG, with transparency if you like), then choose:
+   - *Corner pin*: the image is mapped onto the 4 corners of the zone;
+   - *Taille fixe* (fixed size): the image keeps its proportions and size (*Taille* slider), centred on the
+     zone;
+   - *Mouvement appliqué* (applied motion): Position / Position + rotation + scale / Perspective;
+   - Opacity, and "hide the image if the tracking is lost" (*Masquer l'image si le suivi est perdu*).
+5. **Play** to check, then **export the video** (full resolution; without an inserted image, the tracking
+   outline is drawn) and/or **export the data** (CSV + `.npy` homographies).
 
-Pour modifier la zone après un suivi : revenir à la frame de référence (ou « Effacer le suivi »).
+Shortcuts: `Space` play/pause, `←` `→` previous/next frame, `Home` `End`.
+
+To change the zone after a tracking run: go back to the reference frame (or use "Clear the tracking",
+*Effacer le suivi*).
 
 ---
 
-## Utilisation : ligne de commande
+## Usage: command line
 
-Même moteur que l'interface. Coordonnées en pixels de la vidéo d'origine ; le suivi part de `--frame`
-et va dans les deux sens.
+Same engine as the interface. Coordinates are in pixels of the original video; the tracking starts at
+`--frame` and goes in both directions.
 
 ```bash
-# rectangle x y largeur hauteur, cadre de suivi dans la vidéo de sortie
+# rectangle x y width height, tracking outline drawn in the output video
 python track.py samples/sample_video.mp4 --rect 470 260 340 200
 
-# corner pin : 4 coins dans l'ordre du contour, image plaquée sur la surface
+# corner pin: 4 corners in contour order, image mapped onto the surface
 python track.py samples/sample_video.mp4 --corners 414 173 868 169 837 474 444 475 --overlay samples/sample_replacement.png
 
-# image de taille fixe (50 %) qui suit position + rotation + échelle, zone définie à la frame 100
+# fixed-size image (50%) that follows position + rotation + scale, zone defined at frame 100
 python track.py samples/sample_video.mp4 --frame 100 --overlay samples/sample_sticker.png --mode follow --scale 50 --motion similarity
 
-python track.py -h        # toutes les options
+python track.py -h        # all options
 ```
 
-Sans `--rect` ni `--corners`, une fenêtre permet de tracer la zone à la souris.
-Sorties : `<vidéo>_tracked.mp4`, `<vidéo>_track.csv` et `<vidéo>_track.npy`.
+Without `--rect` or `--corners`, a window lets you draw the zone with the mouse.
+Outputs: `<video>_tracked.mp4`, `<video>_track.csv` and `<video>_track.npy`.
 
-**Données exportées (CSV)** : pour chaque frame, statut (`ok` / `perdu`), les 4 coins suivis
-(`x1 y1` … `x4 y4`), le centre, la rotation (degrés) et l'échelle de la zone, en pixels de la vidéo
-d'origine : de quoi refaire l'incrustation dans un autre logiciel (After Effects, Blender, Nuke).
-Le `.npy` contient les homographies 3x3 (référence → frame), `NaN` si la frame n'a pas été suivie.
+**Exported data (CSV)**: for each frame, the status (`ok` / `perdu`, i.e. lost), the 4 tracked corners
+(`x1 y1` … `x4 y4`), the centre, the rotation (degrees) and the scale of the zone, in pixels of the
+original video: everything needed to redo the insertion in another application (After Effects, Blender,
+Nuke). The `.npy` file contains the 3×3 homographies (reference → frame), `NaN` if the frame was not
+tracked.
 
 ---
 
-## Fichiers
+## Files
 
-| Fichier | Rôle |
+| File | Role |
 |---|---|
-| `tracker.py` | **le cœur du projet** : le tracker (`PlanarTracker`) et les outils géométriques |
-| `compositing.py` | incrustation de l'image (corner pin / taille fixe), dessin du cadre |
-| `video.py` | chargement de la vidéo, session de suivi, exports vidéo et données |
-| `app.py` | interface graphique (Tkinter) |
-| `track.py` | ligne de commande |
-| `samples/` | vidéo et images de test |
+| `tracker.py` | **the core of the project**: the tracker (`PlanarTracker`) and the geometric tools |
+| `compositing.py` | image insertion (corner pin / fixed size), drawing of the outline |
+| `video.py` | video loading, tracking session, video and data exports |
+| `app.py` | graphical interface (Tkinter) |
+| `track.py` | command line |
+| `samples/` | test video and images |
 
 ---
 
-## Comment ça marche
+## How it works
 
-Le tracker estime, pour chaque frame, l'**homographie** H (matrice 3x3) qui envoie les coordonnées de la
-frame de référence vers la frame courante. Une homographie est le modèle **exact** du mouvement apparent
-d'une surface plane filmée par une caméra, quel que soit le mouvement de la caméra ou de la surface :
-c'est pour cela qu'on parle de *planar tracking*. Les 4 coins suivis sont simplement H appliquée aux
-coins de la zone.
+For each frame, the tracker estimates the **homography** H (a 3×3 matrix) that maps the coordinates of the
+reference frame to the current frame. A homography is the **exact** model of the apparent motion of a flat
+surface filmed by a camera, whatever the motion of the camera or of the surface: this is why we speak of
+*planar tracking*. The 4 tracked corners are simply H applied to the corners of the zone.
 
 ```
- frame t-1 ──(1) flot optique KLT──► frame t
-                    │  RANSAC : mouvement entre les deux frames
+ frame t-1 ──(1) KLT optical flow──► frame t
+                    │  RANSAC: motion between the two frames
                     ▼
-               H prédite
+            predicted H
                     │
- image de référence ──déformée par H prédite──► (2) recalage sur la frame t
-                                                    éclairage normalisé, KLT,
-                                                    RANSAC depuis la référence
+ reference image ──warped by the predicted H──► (2) re-alignment on frame t
+                                                    normalised lighting, KLT,
+                                                    RANSAC from the reference
                     │
                     ▼
-     (3) contrôles : assez de points retrouvés ? forme plausible ?
-                     quelle part de la surface est visible ?
-            │ oui                                  │ non
+     (3) checks: enough points found again? plausible shape?
+                 how much of the surface is visible?
+            │ yes                                  │ no
             ▼                                      ▼
-            H                                    PERDU ──► (4) ré-détection SIFT dans toute
-                                                             l'image, à chaque frame,
-                                                             jusqu'à retrouver la surface
+            H                                    LOST ──► (4) SIFT re-detection in the whole
+                                                             image, at every frame,
+                                                             until the surface is found again
 ```
 
-**0. Initialisation.** Dans la zone, on détecte jusqu'à 300 points d'intérêt (coins de Shi-Tomasi,
-affinés au sous-pixel), **répartis sur une grille** : une homographie calculée avec des points tous
-regroupés dans un coin serait très imprécise sur les coins opposés. On calcule aussi les descripteurs
-SIFT de la zone, qui serviront à la retrouver si elle est perdue.
+**0. Initialisation.** In the zone, we detect up to 300 points of interest (Shi-Tomasi corners, refined to
+sub-pixel accuracy), **spread over a grid**: a homography computed from points that are all clustered in
+one corner would be very imprecise at the opposite corners. We also compute the SIFT descriptors of the
+zone, which will be used to find it again if it is lost.
 
-**1. Prédiction (frame à frame).** Les points sont suivis de la frame précédente à la frame courante par
-le flot optique de **Lucas-Kanade pyramidal** (KLT). Deux précautions classiques :
-- un **modèle à vitesse constante** (le mouvement de la frame précédente se répète) sert de point de
-  départ, ce qui permet de suivre des mouvements rapides ;
-- une **vérification aller-retour** (*forward-backward*) : chaque point est suivi de t-1 vers t puis de t
-  vers t-1 ; s'il ne revient pas à moins d'un pixel de son départ, on l'élimine.
+**1. Prediction (frame to frame).** The points are tracked from the previous frame to the current frame by
+**pyramidal Lucas-Kanade** optical flow (KLT). Two classical precautions:
+- a **constant-velocity model** (the motion of the previous frame repeats) is used as a starting point,
+  which makes it possible to track fast motions;
+- a **forward-backward check**: each point is tracked from t-1 to t and then from t back to t-1; if it does
+  not come back to within one pixel of its start, it is discarded.
 
-Le mouvement entre les deux frames est estimé par **RANSAC**, qui écarte les points aberrants (reflets,
-objets qui passent devant…). Composé avec la transformation précédente, il donne une H prédite.
+The motion between the two frames is estimated with **RANSAC**, which rejects outliers (reflections,
+objects passing in front…). Composed with the previous transformation, it gives a predicted H.
 
-**2. Recalage sur la référence (anti-dérive).** Si l'on se contentait de l'étape 1, les petites erreurs
-s'additionneraient d'une frame à l'autre (dérive). On déforme donc l'**image de référence** avec la H
-prédite : elle a alors le même aspect que la surface dans la frame courante. Le KLT réaligne chaque
-point entre cette image et la frame courante, puis RANSAC ré-estime H **directement depuis les
-positions de référence**. L'erreur ne s'accumule plus, et un point caché puis réapparu est
-automatiquement retrouvé. Deux détails importants :
-- avant la comparaison, les deux images sont **normalisées localement** (on retire la moyenne locale et
-  on divise par l'écart-type local) : le recalage fonctionne même si la luminosité a fortement changé
-  depuis la référence (exposition, ombre qui passe) ;
-- le seuil de RANSAC est strict (1,5 px), car ces correspondances sont très précises : les points
-  légèrement « entraînés » par un objet qui passe devant sont rejetés.
+**2. Re-alignment on the reference (anti-drift).** If we relied on step 1 alone, small errors would add up
+from one frame to the next (drift). We therefore warp the **reference image** with the predicted H: it then
+looks like the surface in the current frame. The KLT re-aligns each point between this image and the
+current frame, then RANSAC re-estimates H **directly from the reference positions**. The error no longer
+accumulates, and a point that was hidden and then reappears is found again automatically. Two important
+details:
+- before the comparison, both images are **locally normalised** (we subtract the local mean and divide by
+  the local standard deviation): the re-alignment works even if the brightness has changed a lot since the
+  reference (exposure, passing shadow);
+- the RANSAC threshold is strict (1.5 px), because these correspondences are very precise: points slightly
+  "dragged" by an object passing in front are rejected.
 
-**3. Contrôles.** Une estimation n'est acceptée que si :
-- au moins 20 % des points qui devraient être visibles sont retrouvés de façon cohérente (sinon la
-  surface est sans doute cachée, et mieux vaut se déclarer perdu que donner une position fausse) ;
-- la forme obtenue est plausible : quadrilatère convexe, pas retourné, pas de changement de taille
-  brutal d'une frame à l'autre.
+**3. Checks.** An estimate is accepted only if:
+- at least 20% of the points that should be visible are found again consistently (otherwise the surface is
+  probably hidden, and it is better to declare it lost than to give a wrong position);
+- the resulting shape is plausible: convex quadrilateral, not flipped, no sudden change of size from one
+  frame to the next.
 
-Si les points retrouvés ne couvrent qu'une petite partie de la surface (forte occultation, sortie du
-cadre), les 8 paramètres de l'homographie ne sont plus bien déterminés : on estime alors un modèle plus
-simple (affine, puis similitude, puis translation) **par-dessus la perspective déjà connue**.
+If the points found again cover only a small part of the surface (strong occlusion, exit from the frame),
+the 8 parameters of the homography are no longer well determined: a simpler model is then estimated
+(affine, then similarity, then translation) **on top of the perspective that is already known**.
 
-**4. Ré-détection.** Quand la surface est perdue, on la cherche dans toute l'image à chaque frame :
-appariement des descripteurs **SIFT** de la zone avec ceux de l'image (test du rapport de Lowe), puis
-homographie par RANSAC. Le résultat, approximatif, est affiné par l'étape 2 avant d'être accepté.
+**4. Re-detection.** When the surface is lost, it is searched for in the whole image at every frame:
+matching of the zone's **SIFT** descriptors with those of the image (Lowe's ratio test), then a homography
+by RANSAC. The approximate result is refined by step 2 before being accepted.
 
-**Type de mouvement appliqué.** Le suivi estime toujours l'homographie complète ; le choix « Position » ou
-« Position + rotation + échelle » ne fait que **réduire ce qui est appliqué à l'image incrustée**
-(position du centre de la zone ; rotation de son axe horizontal ; échelle = racine du rapport des aires),
-comme les types de suivi d'After Effects.
+**Applied motion type.** The tracking always estimates the full homography; choosing "Position" or
+"Position + rotation + scale" only **reduces what is applied to the inserted image** (position of the
+centre of the zone; rotation of its horizontal axis; scale = square root of the area ratio), like the
+tracking types of After Effects.
 
-**Incrustation.** L'image est déformée avec `cv2.warpPerspective` en **alpha prémultiplié** (sinon
-l'interpolation crée un liseré sombre au bord des PNG transparents), à partir d'une version réduite
-quand elle est affichée beaucoup plus petite que sa taille d'origine (*mip-mapping*, contre l'aliasing).
+**Insertion.** The image is warped with `cv2.warpPerspective` in **premultiplied alpha** (otherwise
+interpolation creates a dark fringe at the edge of transparent PNGs), from a reduced version when it is
+displayed much smaller than its original size (*mip-mapping*, against aliasing).
 
-**Résolution de travail.** La vidéo est gardée en mémoire en 720p maximum (moins si elle est longue) :
-navigation, suivi et aperçu sont instantanés. L'export relit la vidéo d'origine et convertit les
-homographies en pleine résolution (« suivi sur proxy »).
+**Working resolution.** The video is kept in memory at 720p maximum (less if it is long): navigation,
+tracking and preview are instantaneous. The export re-reads the original video and converts the
+homographies to full resolution ("proxy tracking").
 
 ---
-## Limites connues
+## Known limitations
 
-- **Surfaces planes.** Pour un objet en relief qui tourne sur lui-même (visage, voiture), l'homographie
-  n'est qu'une approximation : le recalage sur la référence finit par échouer et le suivi continue
-  frame à frame, avec une dérive possible.
-- **Ce qui passe devant n'est pas masqué** : l'image incrustée reste dessinée par-dessus (il faudrait un
-  masque de l'objet occultant). Quand la surface est entièrement cachée, l'image est masquée (option).
-- **Zoom très fort** (x4 et plus par rapport à la référence) : l'image de référence contient moins de
-  détails que la frame courante, la précision baisse (≈ 0,5 px au lieu de 0,1 px). Choisir comme
-  référence une frame où la surface est grande.
-- **Précision sur les cas faciles** : la normalisation de l'éclairage et les contrôles rendent le suivi
-  beaucoup plus robuste, au prix de quelques dixièmes de pixel au p95 sur certaines scènes par rapport à
-  l'ancienne version (invisible à l'œil).
-- **Vitesse** : 50 à 250 images/s en 720p selon la scène ; la ré-détection SIFT (seulement quand la surface
-  est perdue) coûte 30 à 100 ms par frame.
-- **Mémoire** : la vidéo est gardée en mémoire (720p max, réduite automatiquement si la vidéo est longue).
-- **Export** : vidéo `.mp4` (codec MPEG-4, lisible par VLC/QuickTime), **sans le son**.
+- **Flat surfaces.** For a 3D object that rotates on itself (face, car), the homography is only an
+  approximation: the re-alignment on the reference eventually fails and the tracking continues frame to
+  frame, with possible drift.
+- **What passes in front is not masked**: the inserted image is still drawn on top (an occlusion mask of
+  the occluding object would be needed). When the surface is entirely hidden, the image is hidden
+  (option).
+- **Very strong zoom** (×4 and more relative to the reference): the reference image contains less detail
+  than the current frame, so the precision decreases (≈ 0.5 px instead of 0.1 px). Choose as the
+  reference a frame where the surface is large.
+- **Precision on easy cases**: the lighting normalisation and the checks make the tracking much more
+  robust, at the cost of a few tenths of a pixel at the 95th percentile on some scenes compared with the
+  previous version (invisible to the eye).
+- **Speed**: 50 to 250 images/s at 720p depending on the scene; the SIFT re-detection (only when the
+  surface is lost) costs 30 to 100 ms per frame.
+- **Memory**: the video is kept in memory (720p max, automatically reduced if the video is long).
+- **Export**: `.mp4` video (MPEG-4 codec, playable in VLC/QuickTime), **without sound**.
 
-## Pistes
+## Ideas for future work
 
-- Masque d'occultation (segmentation) pour faire passer l'image incrustée derrière ce qui la cache.
-- Plusieurs images de référence (*keyframes*) pour les très grands changements d'échelle ou d'angle.
-- Suivi de caméra en 3D (matrice essentielle, triangulation, PnP) pour insérer des objets 3D dans la scène.
-
-## Crédits
-
-Textures du banc d'essai : images d'exemple de [scikit-image](https://scikit-image.org) (domaine public / CC0) :
-café (Rachel Michetti, CC0), chat (Stefan van der Walt, CC0), fusée (SpaceX, domaine public),
-briques et gravier (CC0Textures, CC0).
+- Occlusion mask (segmentation) so that the inserted image passes behind what hides it.
+- Several reference images (*keyframes*) for very large changes of scale or angle.
+- 3D camera tracking (essential matrix, triangulation, PnP) to insert 3D objects into the scene.
