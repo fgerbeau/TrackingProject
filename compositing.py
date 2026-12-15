@@ -41,7 +41,7 @@ class Overlay:
             f = 2048 / max(self.h, self.w)
             bgra = cv2.resize(bgra, (round(self.w * f), round(self.h * f)), interpolation=cv2.INTER_AREA)
         a = bgra[:, :, 3:4].astype(np.float32) / 255.0
-        pm = np.dstack([bgra[:, :, :3].astype(np.float32) * a, a]) # alpha prémultiplié
+        pm = np.dstack([bgra[:, :, :3].astype(np.float32) * a, a]) # premultiplied alpha 
         self.levels = [pm]
         while min(self.levels[-1].shape[:2]) > 16 and len(self.levels) < 6:
             self.levels.append(cv2.pyrDown(self.levels[-1]))
